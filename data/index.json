@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "date": "2026-12-16",
+      "file": "2026-12-16.json",
+      "total_papers": 126,
+      "keyword_matched": 69,
+      "crawled_at": "2026-12-16T11:59:47.506674Z"
+    },
+    {
       "date": "2026-12-15",
       "file": "2026-12-15.json",
       "total_papers": 371,
@@ -1702,5 +1709,5 @@
       "crawled_at": "2026-04-16T03:53:30.936963Z"
     }
   ],
-  "latest": "2026-12-15"
+  "latest": "2026-12-16"
 }

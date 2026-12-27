@@ -17,6 +17,29 @@ GitHub Actions 每日自動從 **6 個來源** 抓取 ML / AI / Speech 論文，
 
 ---
 
+## 從最近三份日報找語音辨識論文
+
+在專案根目錄用 Python 3.9 以上版本執行。只讀本機資料，可離線使用，不需安裝套件或設定 API 金鑰。
+
+```bash
+python3 scripts/search.py ASR "speech recognition" --title-only --days 3
+```
+
+搜尋詞命中任一個就會列出。大小寫和全半形視為相同，`ASR` 不會命中 `ASR2`。拿掉 `--title-only` 可一併搜尋摘要。
+
+想重跑同一段時間，請保留資料版本，搭配 `--through` 指定最後日期。以 2026-12-26 為止的三份日報為例，標題共命中 44 筆，合併後為 17 篇。
+
+```bash
+python3 scripts/search.py ASR "speech recognition" --title-only --days 3 --through 2026-12-26 --limit 20 --json
+```
+
+- `reports` 是實際搜尋的日報日期。`--days` 按索引從新到舊取最多幾份，含指定日，遇到日期間隔時往前補。缺檔或格式錯誤會中止並回傳 2。
+- `matched_rows` 是合併前的命中筆數，`unique` 是合併後篇數。`--limit` 只影響列出的結果，預設 10 篇。無命中時結果為空，回傳 0。
+- 有 ID 時依移除版本尾碼的 arXiv ID 合併，其次依網址，兩者皆無才用標題。無 ID 的同名作品可能合併，跨識別方式的紀錄仍保留。請依來源核對。
+- 每篇保留命中日期 `dates` 和來源集合 `sources`，依最近一次命中的 `priority` 由高到低排序。這是日報預排序分數，和論文品質無關。
+
+執行 `python3 -m unittest discover -s tests` 可用合成日報核對篩選與合併規則。
+
 ## 📁 目錄結構
 
 ```
@@ -24,6 +47,7 @@ paper-daily/
 ├── .github/workflows/
 │   └── daily-crawl.yml      ← GitHub Actions 定時排程
 ├── scripts/
+│   ├── search.py             ← 離線跨日搜尋
 │   └── crawl.py              ← 爬蟲主程式
 ├── data/
 │   ├── index.json             ← 所有日期的索引

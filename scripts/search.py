@@ -7,6 +7,11 @@ from pathlib import Path
 import re
 import unicodedata
 
+if __package__:
+    from .byline import names, resolve, signature
+else:
+    from byline import names, resolve, signature
+
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 
@@ -73,7 +78,8 @@ def search(directory, terms, days=3, through=None, title_only=False, limit=10):
     queries = [pattern(t) for t in terms]
     dates = reports(directory, days, day(through) if through is not None else None)
     merged = {}
-    hits = 0
+    matches = []
+    bylines = {}
     for stamp in dates:
         report = read_json(directory / (stamp + ".json"))
         if report.get("date") != stamp or not isinstance(report.get("papers"), list):
@@ -90,22 +96,36 @@ def search(directory, terms, days=3, through=None, title_only=False, limit=10):
             fields = [normalize(row["title"])]
             if not title_only:
                 fields.append(normalize(row["abstract"]))
-            if not any(q.search(text) for text in fields for q in queries):
-                continue
-            hits += 1
             key = identity(row)
-            if key not in merged:
-                merged[key] = {k: row[k] for k in ("id", "title", "url", "priority")}
-                merged[key].update(dates=[], sources=[])
-            result = merged[key]
-            if stamp not in result["dates"]:
-                result["dates"].append(stamp)
-            result["sources"] = sorted(set(result["sources"]).union(row["sources"]))
+            if key[0] == "title":
+                # A namesake can rule out an uncertain match even if its
+                # own abstract does not contain the query.
+                bylines.setdefault(key, set()).add(signature(row))
+            if any(q.search(text) for text in fields for q in queries):
+                matches.append((stamp, key, row))
+
+    # Resolve across all selected days before allowing a missing or
+    # truncated author list to match a more complete one.
+    resolved = {key: resolve(keys) for key, keys in bylines.items()}
+    for stamp, key, row in matches:
+        if key[0] == "title":
+            key = (*key, resolved[key][signature(row)])
+        if key not in merged:
+            merged[key] = {k: row[k] for k in ("id", "title", "url", "priority")}
+            merged[key].update(dates=[], sources=[])
+        result = merged[key]
+        authors = names(row.get("authors"))
+        if authors and (not result.get("authors") or
+                        (key[0] == "title" and len(authors) > len(result["authors"]))):
+            result["authors"] = authors
+        if stamp not in result["dates"]:
+            result["dates"].append(stamp)
+        result["sources"] = sorted(set(result["sources"]).union(row["sources"]))
 
     # Date traversal is newest first. Keep the latest matching title and
     # priority instead of adding scores every time a daily feed repeats.
     ranked = sorted(merged.values(), key=lambda r: (-r["priority"], normalize(r["title"]), r["id"], r["url"]))
-    return dict(terms=terms, title_only=title_only, reports=dates, matched_rows=hits,
+    return dict(terms=terms, title_only=title_only, reports=dates, matched_rows=len(matches),
                 unique=len(ranked), results=ranked[:limit])
 
 
@@ -130,6 +150,8 @@ def main():
     print(f"命中 {out['matched_rows']} 筆，合併後 {out['unique']} 篇，列出 {len(out['results'])} 篇")
     for i, row in enumerate(out["results"], 1):
         print(f"{i}. {row['title']}  (priority {row['priority']:g})")
+        if row.get("authors"):
+            print("   " + ", ".join(row["authors"]))
         print("   " + (row["url"] or row["id"] or "未提供連結或編號"))
         print(f"   {', '.join(row['dates'])} · {', '.join(row['sources'])}")
 

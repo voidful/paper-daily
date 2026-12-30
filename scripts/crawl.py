@@ -22,6 +22,11 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, date, timezone
 from pathlib import Path
 
+if __package__:
+    from .byline import names, resolve, signature
+else:
+    from byline import names, resolve, signature
+
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
@@ -118,7 +123,7 @@ def make_paper(*, arxiv_id, title, authors, abstract, source, **extra):
     return {
         "id": arxiv_id,
         "title": title.strip().replace("\n", " "),
-        "authors": authors[:5],
+        "authors": names(authors)[:5],
         "abstract": abstract.strip().replace("\n", " ")[:600],
         "sources": [source],
         "url": f"https://arxiv.org/abs/{arxiv_id}" if arxiv_id else "",
@@ -299,40 +304,66 @@ def crawl_alphaxiv():
 # ---------------------------------------------------------------------------
 
 def merge(all_papers):
-    """Deduplicate by arxiv ID, merge source lists."""
+    """Prefer ID matches and require compatible bylines for title matches."""
     by_id = {}
+    ids_by_title = {}
     no_id = []
-    for p in all_papers:
-        aid = p.get("id", "").strip()
-        if not aid:
-            no_id.append(p)
-            continue
-        if aid in by_id:
-            existing = by_id[aid]
-            # Merge sources
-            for s in p["sources"]:
-                if s not in existing["sources"]:
-                    existing["sources"].append(s)
-            # Keep max keyword_hits
-            existing["keyword_hits"] = max(existing["keyword_hits"], p["keyword_hits"])
-            # Keep longer abstract
-            if len(p.get("abstract", "")) > len(existing.get("abstract", "")):
-                existing["abstract"] = p["abstract"]
-            # Keep upvotes / tracked_author / citations
-            for key in ("upvotes", "tracked_author", "citations", "trending_rank"):
-                if p.get(key) and not existing.get(key):
-                    existing[key] = p[key]
+    by_title = {}
+
+    def combine(group, key, paper):
+        if key not in group:
+            # Do not mutate the input feeds when enriching a result.
+            group[key] = {**paper, "sources": list(dict.fromkeys(paper["sources"]))}
+            if "authors" in paper:
+                group[key]["authors"] = names(paper["authors"])
+            return
+        existing = group[key]
+        previous, current = signature(existing), signature(paper)
+        if len(current) > len(previous) and current[:len(previous)] == previous:
+            existing["authors"] = names(paper["authors"])
+        for source in paper["sources"]:
+            if source not in existing["sources"]:
+                existing["sources"].append(source)
+        existing["keyword_hits"] = max(existing["keyword_hits"], paper["keyword_hits"])
+        if len(paper.get("abstract", "")) > len(existing.get("abstract", "")):
+            existing["abstract"] = paper["abstract"]
+        for field in ("upvotes", "tracked_author", "citations", "trending_rank"):
+            if paper.get(field) and not existing.get(field):
+                existing[field] = paper[field]
+
+    for paper in all_papers:
+        aid = paper.get("id", "").strip()
+        title = " ".join(paper["title"].casefold().split())
+        if aid:
+            combine(by_id, aid, paper)
+            if title:
+                ids_by_title.setdefault(title, set()).add(aid)
         else:
-            by_id[aid] = p
+            no_id.append((title, paper))
 
-    # Add no-id papers (deduplicate by title)
-    titles_seen = {p["title"].lower() for p in by_id.values()}
-    for p in no_id:
-        if p["title"].lower() not in titles_seen:
-            titles_seen.add(p["title"].lower())
-            by_id[p["title"]] = p
+    # Group all possible matches before assigning incomplete bylines. In
+    # particular, one missing author must not connect two different works.
+    pending = {}
+    for title, paper in no_id:
+        candidates = ids_by_title.get(title, ())
+        key = ("id", next(iter(candidates))) if len(candidates) == 1 else ("title", title)
+        pending.setdefault(key, []).append((title, paper))
 
-    return list(by_id.values())
+    for (kind, key), rows in pending.items():
+        variants = [signature(paper) for _, paper in rows]
+        identified = signature(by_id[key]) if kind == "id" else None
+        if identified is not None:
+            variants.append(identified)
+        resolved = resolve(variants)
+        anchor = resolved.get(identified)
+        for title, paper in rows:
+            authors = resolved[signature(paper)]
+            if anchor == authors:
+                combine(by_id, key, paper)
+            else:
+                combine(by_title, (title, authors), paper)
+
+    return [*by_id.values(), *by_title.values()]
 
 
 def priority(p):

@@ -57,3 +57,38 @@ class SearchTests(unittest.TestCase):
         (self.root / "2026-01-01.json").unlink()
         with self.assertRaisesRegex(ValueError, "2026-01-01.json"):
             search(self.root, ["ASR"])
+
+    def test_author_conflict_stays_separate_across_reports(self):
+        self.report("2026-01-01", [
+            dict(paper("語音研究", source="A"), authors=["Lee", "Chen"]),
+            dict(paper("語音研究", source="B"), authors=["Lee", "Kim"])])
+        self.report("2026-01-03", [
+            dict(paper("語音研究", source="C"), authors=["Lee"]),
+            dict(paper("語音研究", source="D"), authors=[None, " "]),
+            dict(paper("語音研究", source="E"), authors=["Lee", "Kim"])])
+        result = search(self.root, ["語音研究"])
+        self.assertEqual((result["matched_rows"], result["unique"]), (5, 4))
+        groups = {tuple(r.get("authors", [])): r for r in result["results"]}
+        self.assertEqual(groups[("Lee", "Chen")]["sources"], ["A"])
+        self.assertEqual(groups[("Lee", "Kim")]["sources"], ["B", "E"])
+        self.assertEqual(groups[("Lee", "Kim")]["dates"], result["reports"])
+        self.assertEqual(groups[("Lee",)]["sources"], ["C"])
+        self.assertEqual(groups[()]["sources"], ["D"])
+
+    def test_single_unambiguous_byline_enriches_without_replacing_latest_score(self):
+        self.report("2026-01-01", [
+            dict(paper("ASR", score=99), authors=[{"name": "Lee"}, "Kim"])])
+        self.report("2026-01-02", [dict(paper("asr"), authors=["ＬＥＥ"])])
+        self.report("2026-01-03", [paper("Asr", score=2)])
+        result, = search(self.root, ["asr"])["results"]
+        self.assertEqual(result["authors"], ["Lee", "Kim"])
+        self.assertEqual((result["title"], result["priority"]), ("Asr", 2))
+
+    def test_abstract_filter_must_not_hide_a_conflicting_byline(self):
+        self.report("2026-01-01", [
+            dict(paper("Study", source="A", abstract="ASR"), authors=["Chen"]),
+            dict(paper("Study", source="B"), authors=["Kim"]),
+            paper("Study", source="C", abstract="ASR")])
+        out = search(self.root, ["ASR"])
+        self.assertEqual((out["matched_rows"], out["unique"]), (2, 2))
+        self.assertCountEqual([r["sources"] for r in out["results"]], [["A"], ["C"]])
